@@ -7,9 +7,9 @@
    linear in the input length, even for grammars that would otherwise backtrack
    exponentially.
 
-   Each `rule` owns its own per-position memo table. The table is reset
-   automatically at the start of every `parse`, so rules are reusable across
-   parses and across inputs.
+   Each `rule` gets a fresh per-position memo table in every `parse`, so rules
+   are reusable across parses and across inputs, and `parse` may be called
+   from inside a running parse (for example from a `map` action).
 
    Combinators implement the PEG operators:
      seq   e1 e2     sequence
@@ -24,6 +24,9 @@ signature PACKRAT =
 sig
   type 'a peg
 
+  (* `Err` holds the furthest position at which any alternative, repetition or
+     option failed, not only the last one tried. What fails inside a `notP`
+     does not count; when the `notP` itself fails, its own position does. *)
   datatype 'a result = Ok of 'a * int   (* value and next position *)
                      | Err of int        (* furthest failure position *)
 
@@ -54,7 +57,7 @@ sig
      grammar knots through a ref when the peg type is abstract. *)
   val delay  : (unit -> 'a peg) -> 'a peg
 
-  (* Run a peg over a string. Resets all rule memo tables first. *)
+  (* Run a peg over a string, with fresh rule memo tables. *)
   val parse  : 'a peg -> string -> 'a result
 
   (* Total number of memoized lookups that were served from a memo table
