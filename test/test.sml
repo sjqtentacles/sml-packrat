@@ -171,6 +171,16 @@ fun run () =
                    (okVal (op =) (P.parse same "q", #"q"))
     val () = checkInt "memoHits reports the outer parse" (1, P.memoHits ())
 
+    val () = check "an exception from an action ends only the inner parse"
+                   (case P.parse (P.seq (P.map (fn x => ((ignore (P.parse (P.map (fn _ => raise Fail "") rAny) "z"); x)
+                                                         handle Fail _ => x)) rAny) rAny) "ab" of
+                        P.Ok ((#"a", #"b"), 2) => true | _ => false)
+    (* each step builds a new rule, whose table must not outlive it *)
+    val fresh = P.delay (fn () => P.rule "fresh" (fn () => a))
+    val () = checkInt "rules built during the parse" (20000,
+                      case P.parse (P.many fresh) (CharVector.tabulate (20000, fn _ => #"a")) of
+                          P.Ok (_, n) => n | P.Err _ => ~1)
+
     val () = section "many1 over a peg that can match nothing"
     val () = check "many1 (opt a) on b = Ok ([NONE], 0)"
                    (case P.parse (P.many1 (P.opt a)) "b" of

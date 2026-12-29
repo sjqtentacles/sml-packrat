@@ -12,12 +12,11 @@
    `far` to its position; the position inside an intermediate `Err` is not
    used. Failures inside a `notP` are not errors and are not recorded.
 
-   Memoization. Each `rule` owns a monomorphic array per parse, indexed by
-   position and holding `'a entry option`. `ctx` keeps the arrays of all rules
-   in one list by wrapping each in an exception declared by its rule, which
-   serves as a universal type. The same machinery detects left recursion: a
-   position whose entry is `InProgress` was re-entered before producing a
-   result. *)
+   Memoization. Each `rule` owns a monomorphic array per running parse, indexed
+   by position and holding `'a entry option`. The arrays belong to the rule and
+   not to `ctx`, so they are freed with it: a grammar may build rules while it
+   runs (inside `delay`). The same machinery detects left recursion: a position
+   whose entry is `InProgress` was re-entered before producing a result. *)
 
 structure Packrat :> PACKRAT =
 struct
@@ -27,7 +26,7 @@ struct
   type ctx = {input : string,
               far : int ref,          (* furthest failure so far, or ~1 *)
               hits : int ref,         (* memo hits; also identifies the parse *)
-              memos : exn list ref}   (* one wrapped memo array per rule used *)
+              running : bool ref}     (* false once the parse has ended *)
 
   type 'a peg = ctx -> int -> 'a result
 
@@ -112,27 +111,28 @@ struct
 
   fun 'a rule name (thunk : unit -> 'a peg) : 'a peg =
       let
-        exception Memo of 'a entry option array
         (* lazily built once, on first use *)
         val body : 'a peg option ref = ref NONE
-        (* the array used last and the `hits` cell of the parse it belongs to;
-           saves the search through `memos` *)
-        val last : (int ref * 'a entry option array) option ref = ref NONE
+        (* one array per parse, innermost parse first *)
+        val memos : (ctx * 'a entry option array) list ref = ref []
 
-        fun search (ctx : ctx) =
+        fun isOf (ctx : ctx) (c : ctx, _) = #hits c = #hits ctx
+
+        fun search ctx =
             let
-              fun go [] =
+              val () = memos := List.filter (fn (c, _) => !(#running c)) (!memos)
+            in
+              case List.find (isOf ctx) (!memos) of
+                  SOME (_, arr) => arr
+                | NONE =>
                     let val arr = Array.array (String.size (#input ctx) + 1, NONE)
-                    in #memos ctx := Memo arr :: !(#memos ctx); arr end
-                | go (Memo arr :: _) = arr
-                | go (_ :: rest) = go rest
-              val arr = go (!(#memos ctx))
-            in last := SOME (#hits ctx, arr); arr end
+                    in memos := (ctx, arr) :: !memos; arr end
+            end
 
-        fun memoFor (ctx : ctx) =
-            case !last of
-                SOME (id, arr) => if id = #hits ctx then arr else search ctx
-              | NONE => search ctx
+        fun memoFor ctx =
+            case !memos of
+                m :: _ => if isOf ctx m then #2 m else search ctx
+              | [] => search ctx
 
         fun getBody () =
             case !body of SOME b => b
@@ -167,9 +167,11 @@ struct
   fun parse p input =
       let
         val hits = ref 0
-        val ctx = {input = input, far = ref ~1, hits = hits, memos = ref []}
+        val running = ref true
+        val ctx = {input = input, far = ref ~1, hits = hits, running = running}
         val () = lastHits := hits
-        val r = p ctx 0
+        val r = p ctx 0 handle e => (running := false; raise e)
+        val () = running := false
         (* again: a nested parse may have replaced it *)
         val () = lastHits := hits
       in
