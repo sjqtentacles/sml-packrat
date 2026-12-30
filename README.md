@@ -25,16 +25,21 @@ exponential.
 
 ## How memoization works
 
-Each `rule` owns its **own** memo table indexed by input position. SML has no
-existential types, so a single heterogeneous `(rule, pos) -> result` table is
-not expressible; giving every rule a monomorphic array of its own result type is
-the portable design. Tables are reset automatically at the start of every
-`parse`, and the same per-position bookkeeping detects **direct left recursion**
+Each `rule` owns its **own** memo table indexed by input position, a monomorphic
+array of its own result type. Every `parse` starts with fresh tables and keeps
+its state to itself, so `parse` may be called from inside a running parse (for
+example from a `map` action). The same per-position bookkeeping detects **direct left recursion**
 (re-entering a rule at a position before it has produced a result raises
 `LeftRecursion`) instead of looping forever.
 
 `memoHits ()` returns the number of cache hits served during the most recent
 `parse`, so you can confirm memoization is doing its job.
+
+## Failure position
+
+A failed parse returns `Err pos`, where `pos` is the furthest position at which
+any alternative failed: with the grammar below, `"2*(3+"` gives `Err 5`, the end
+of the input. Failures inside a `notP` are not counted.
 
 ## Portability
 
